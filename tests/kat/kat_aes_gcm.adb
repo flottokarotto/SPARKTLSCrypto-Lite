@@ -16,33 +16,10 @@ with Ada.Command_Line;
 with Interfaces;       use Interfaces;
 with SPARKNaCl;        use SPARKNaCl;
 with SPARKNaCl.AES;
-with SPARKTLSCrypto.AES_NI;
-with SPARKTLSCrypto.GHASH_NI;
-with SPARKTLSCrypto.AES_GCM_AVX2;
-with SPARKTLSCrypto.AES_GCM_AVX512;
 with SPARKTLSCrypto.AES_GCM; use SPARKTLSCrypto.AES_GCM;
 
 procedure KAT_AES_GCM is
    Passed, Failed, Skipped : Natural := 0;
-
-   type Tier is (Portable, AES_NI_4, VAES_256, VAES_512);
-   Have_AESNI  : constant Boolean := SPARKTLSCrypto.AES_NI.Has_AESNI;
-   Have_PCLMUL : constant Boolean := SPARKTLSCrypto.GHASH_NI.Has_PCLMULQDQ;
-   Have_VAES2  : constant Boolean := SPARKTLSCrypto.AES_GCM_AVX2.Has_VAES_AVX2;
-   Have_VAES5  : constant Boolean :=
-     SPARKTLSCrypto.AES_GCM_AVX512.Has_AVX512_AES_GCM;
-   Available : constant array (Tier) of Boolean :=
-     (Portable => True, AES_NI_4 => Have_AESNI and Have_PCLMUL,
-      VAES_256 => Have_VAES2, VAES_512 => Have_VAES5);
-
-   procedure Select_Tier (T : Tier) is
-   begin
-      SPARKTLSCrypto.AES_NI.Has_AESNI := Have_AESNI and T /= Portable;
-      SPARKTLSCrypto.GHASH_NI.Has_PCLMULQDQ := Have_PCLMUL and T /= Portable;
-      SPARKTLSCrypto.AES_GCM_AVX2.Has_VAES_AVX2 := Have_VAES2 and T = VAES_256;
-      SPARKTLSCrypto.AES_GCM_AVX512.Has_AVX512_AES_GCM :=
-        Have_VAES5 and T = VAES_512;
-   end Select_Tier;
 
    --  Hex text -> bytes; "" or "-" is an empty sequence (First = 0).
    function Hex (S : String) return Byte_Seq is
@@ -76,57 +53,51 @@ procedure KAT_AES_GCM is
          Skipped := Skipped + 1;
          return;
       end if;
-      for T in Tier loop
-         if Available (T) then
-            Select_Tier (T);
-            for Mode in 1 .. 3 loop
-               declare
-                  Buf : Byte_Seq := CT;
-                  Status : Boolean;
-                  Context : Prepared_Key;
-               begin
-                  case Mode is
-                     when 1 =>
-                        if Bits = 128 then
-                           Prepare_128 (Context, AES.Construct (Key));
-                        else
-                           Prepare_256 (Context, AES.Construct (Key));
-                        end if;
-                        Decrypt_Prepared (Buf, Status, Bytes_16 (Tag),
-                                          Bytes_12 (IV), Context, AAD);
-                        Clear (Context);
-                     when 2 =>
-                        if Bits = 128 then
-                           Decrypt_InPlace (Buf, Status, Bytes_16 (Tag),
-                              Bytes_12 (IV), AES.Construct (Key), AAD);
-                        else
-                           Decrypt_InPlace_256 (Buf, Status, Bytes_16 (Tag),
-                              Bytes_12 (IV), AES.Construct (Key), AAD);
-                        end if;
-                     when others =>
-                        if Bits = 128 then
-                           Decrypt (Buf, Status, Bytes_16 (Tag), CT,
-                                    Bytes_12 (IV), AES.Construct (Key), AAD);
-                        else
-                           Decrypt_256 (Buf, Status, Bytes_16 (Tag), CT,
-                                        Bytes_12 (IV), AES.Construct (Key),
-                                        AAD);
-                        end if;
-                  end case;
-                  if Valid then
-                     OK := OK and Status and Buf = PT;
+      for Mode in 1 .. 3 loop
+         declare
+            Buf : Byte_Seq := CT;
+            Status : Boolean;
+            Context : Prepared_Key;
+         begin
+            case Mode is
+               when 1 =>
+                  if Bits = 128 then
+                     Prepare_128 (Context, AES.Construct (Key));
                   else
-                     OK := OK and not Status and Buf = Zero;
+                     Prepare_256 (Context, AES.Construct (Key));
                   end if;
-                  if not OK then
-                     Put_Line ("  FAIL " & Name & " tier " & T'Image &
-                               " entry point" & Mode'Image);
-                     Failed := Failed + 1;
-                     return;
+                  Decrypt_Prepared (Buf, Status, Bytes_16 (Tag),
+                                    Bytes_12 (IV), Context, AAD);
+                  Clear (Context);
+               when 2 =>
+                  if Bits = 128 then
+                     Decrypt_InPlace (Buf, Status, Bytes_16 (Tag),
+                        Bytes_12 (IV), AES.Construct (Key), AAD);
+                  else
+                     Decrypt_InPlace_256 (Buf, Status, Bytes_16 (Tag),
+                        Bytes_12 (IV), AES.Construct (Key), AAD);
                   end if;
-               end;
-            end loop;
-         end if;
+               when others =>
+                  if Bits = 128 then
+                     Decrypt (Buf, Status, Bytes_16 (Tag), CT,
+                              Bytes_12 (IV), AES.Construct (Key), AAD);
+                  else
+                     Decrypt_256 (Buf, Status, Bytes_16 (Tag), CT,
+                                  Bytes_12 (IV), AES.Construct (Key),
+                                  AAD);
+                  end if;
+            end case;
+            if Valid then
+               OK := OK and Status and Buf = PT;
+            else
+               OK := OK and not Status and Buf = Zero;
+            end if;
+            if not OK then
+               Put_Line ("  FAIL " & Name & " entry point" & Mode'Image);
+               Failed := Failed + 1;
+               return;
+            end if;
+         end;
       end loop;
       Passed := Passed + 1;
    end Check_Vector;
@@ -245,10 +216,6 @@ procedure KAT_AES_GCM is
       then Ada.Command_Line.Argument (1) else "vectors");
 begin
    Put_Line ("=== AES-GCM decryption known-answer tests ===");
-   Put_Line ("  tiers: portable" &
-             (if Available (AES_NI_4) then " aes-ni" else "") &
-             (if Available (VAES_256) then " vaes-256" else "") &
-             (if Available (VAES_512) then " vaes-512" else ""));
    Run_CAVP (Dir & "/gcm/gcmDecrypt128.rsp");
    Run_CAVP (Dir & "/gcm/gcmDecrypt256.rsp");
    Run_Wycheproof (Dir & "/aes_gcm_test.txt");

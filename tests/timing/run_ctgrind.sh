@@ -12,20 +12,7 @@ if ! command -v valgrind >/dev/null 2>&1; then
   exit 2
 fi
 
-# Valgrind's virtual CPU does not advertise BMI2/ADX, so left to CPUID the
-# harnesses would only ever exercise the portable Montgomery code. Build
-# the library with the tier assumed present (SPARKTLSCRYPTO_ASM=
-# assume_bmi2_adx, a compile-time selection into its own obj/lib
-# directory, see SPARKTLSCrypto.Tier_Config) so memcheck's taint tracking
-# covers the assembly. Valgrind 3.22 executes mulx/adcx/adox.
-# CTGRIND_PORTABLE=1 checks the portable path instead.
-if [ "${CTGRIND_PORTABLE:-0}" = "1" ]; then
-  export SPARKTLSCRYPTO_ASM=disabled
-else
-  export SPARKTLSCRYPTO_ASM=assume_bmi2_adx
-fi
-
-echo "Rebuilding library + timing harnesses in ctgrind mode (asm=$SPARKTLSCRYPTO_ASM u128=${SPARKTLSCRYPTO_U128:-native})..."
+echo "Rebuilding library + timing harnesses in ctgrind mode (u128=${SPARKTLSCRYPTO_U128:-native})..."
 rm -rf "$DIR/obj" "$DIR/bin"
 build_log="$(mktemp)"
 (
@@ -146,9 +133,6 @@ run_one ct_aead_decrypt      clean || fail=1
 #  control branches on the undeclassified Status and on a plaintext byte.
 run_one ct_decrypt_status_leak canary || fail=1
 run_one ct_decrypt_prepared  clean || fail=1
-#  Both masking loops called directly, tainted mask: the AVX2 one is
-#  otherwise never run under Valgrind (no VAES), but uses only AVX2.
-run_one ct_mask_bytes        clean || fail=1
 run_one ct_rfc6979           clean || fail=1
 run_one ct_hmac              clean || fail=1
 run_one ct_rsa_sign_plain    clean || fail=1
@@ -182,7 +166,7 @@ echo "Restoring optimize build..."
 restore_log="$(mktemp)"
 (
   cd "$ROOT" &&
-  SPARKTLSCRYPTO_ASM=enabled SPARKTLSCRYPTO_U128=native SPARKTLSCRYPTO_BUILD_MODE=optimize alr -n --no-tty build >"$restore_log" 2>&1
+  SPARKTLSCRYPTO_U128=native SPARKTLSCRYPTO_BUILD_MODE=optimize alr -n --no-tty build >"$restore_log" 2>&1
 )
 restore_status=$?
 if [ "$restore_status" -ne 0 ]; then

@@ -4,8 +4,6 @@ with Interfaces.C;
 with System;
 with SPARKNaCl; use SPARKNaCl;
 with SPARKNaCl.AES;
-with SPARKTLSCrypto.AES_NI;
-with SPARKTLSCrypto.AES_GCM_AVX512;
 with SPARKTLSCrypto.AES_GCM; use SPARKTLSCrypto.AES_GCM;
 with SPARKTLSCrypto.AES_GCM.Testing;
 procedure Test_Prepared is
@@ -85,8 +83,6 @@ procedure Test_Prepared is
       Total := Total + 1;
    end Run;
 begin
-   Put_Line ("AESNI=" & SPARKTLSCrypto.AES_NI.Has_AESNI'Image &
-             " AVX512=" & SPARKTLSCrypto.AES_GCM_AVX512.Has_AVX512_AES_GCM'Image);
    Check (not Is_Prepared (Context), "default context is prepared");
    for Epoch in 0 .. 3 loop
       for I in Key'Range loop Key (I) := Next_Byte; end loop;

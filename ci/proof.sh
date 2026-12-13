@@ -7,14 +7,15 @@ cd "$ROOT"
 export ALR_NON_INTERACTIVE=1
 export NO_COLOR=1
 
-ASM_MODE="${SPARKTLSCRYPTO_ASM:-enabled}"
 U128_MODE="${SPARKTLSCRYPTO_U128:-native}"
 
-case "$ASM_MODE/$U128_MODE" in
-  enabled/native)   DIR_SUFFIX="" ;;
-  enabled/emulated) DIR_SUFFIX="/emulated" ;;
-  */native)         DIR_SUFFIX="/${ASM_MODE}" ;;
-  *)                DIR_SUFFIX="/${ASM_MODE}_emulated" ;;
+case "$U128_MODE" in
+  native)   DIR_SUFFIX="" ;;
+  emulated) DIR_SUFFIX="/emulated" ;;
+  *)
+    echo "Unknown SPARKTLSCRYPTO_U128='$U128_MODE' (expected native or emulated)" >&2
+    exit 2
+    ;;
 esac
 
 mapfile -t UNITS < <(

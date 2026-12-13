@@ -48,10 +48,6 @@ with System.Machine_Code; use System.Machine_Code;
 with SPARKNaCl;       use SPARKNaCl;
 with SPARKNaCl.AES;
 with SPARKTLSCrypto.AES_GCM; use SPARKTLSCrypto.AES_GCM;
-with Gcm_Tiers; use Gcm_Tiers;
-with SPARKTLSCrypto.AES_NI;
-with SPARKTLSCrypto.GHASH_NI;
-with SPARKTLSCrypto.AES_GCM_AVX2;
 
 procedure Dudect_AES_GCM_Decrypt is
    Nonce : constant Bytes_12 := (others => 16#5C#);
@@ -145,18 +141,10 @@ procedure Dudect_AES_GCM_Decrypt is
          --  of the same masking routine on failure, with the same code
          --  Decrypt_Prepared chooses for this tier.
          if Canary and then not Status then   --  the deliberate leak
-            if SPARKTLSCrypto.AES_GCM_AVX2.Has_VAES_AVX2 then
-               SPARKTLSCrypto.AES_GCM_AVX2.Mask_Bytes (Buf (0 .. Len - 1), 0);
-            elsif SPARKTLSCrypto.AES_NI.Has_AESNI
-              and SPARKTLSCrypto.GHASH_NI.Has_PCLMULQDQ
-            then
-               SPARKTLSCrypto.AES_NI.Mask_Bytes (Buf (0 .. Len - 1), 0);
-            else
-               for I in 0 .. Len - 1 loop
-                  Buf (I) := Buf (I) and 0;
-                  pragma Inspection_Point (Buf);
-               end loop;
-            end if;
+            for I in 0 .. Len - 1 loop
+               Buf (I) := Buf (I) and 0;
+               pragma Inspection_Point (Buf);
+            end loop;
          end if;
       end Subject;
    begin
@@ -204,19 +192,14 @@ procedure Dudect_AES_GCM_Decrypt is
          elsif Canary then
             if Leaks then
                Put_Line ("  ok: negative control detected");
-            elsif not (SPARKTLSCrypto.AES_NI.Has_AESNI
-                       and SPARKTLSCrypto.GHASH_NI.Has_PCLMULQDQ)
-            then
-               --  Portable tier: one byte-loop pass (about 1,000 cycles)
+            else
+               --  Pure SPARK: one byte-loop pass (about 1,000 cycles)
                --  in a 600,000-cycle software decryption is below this
                --  sample count's resolution. Reported, not failed; the
-               --  portable path runs entirely under memcheck instead
-               --  (ct_decrypt_prepared with CTGRIND_PORTABLE=1).
-               Put_Line ("  note: negative control below resolution on the"
-                         & " portable tier (memcheck covers this path)");
-            else
-               Put_Line ("  *** NEGATIVE CONTROL NOT DETECTED ***");
-               Failed := True;
+               --  path runs entirely under memcheck instead
+               --  (ct_decrypt_prepared).
+               Put_Line ("  note: negative control below resolution on pure SPARK"
+                         & " (memcheck covers this path)");
             end if;
          elsif Leaks then
             Put_Line ("  *** TIMING DEPENDS ON SECRET INPUT ***");
@@ -233,113 +216,69 @@ procedure Dudect_AES_GCM_Decrypt is
       CT := (others => 16#AA#);
       Encrypt_Prepared (CT, Tag, Nonce, Ctx, AAD);
    end Seal;
-   --  "keypair R": R alternating rounds of the A/A control and the
-   --  all-zero vs all-one key test, AES-NI and VAES tiers only, to compare
-   --  the key classes with the machine's noise floor.
-   procedure Key_Pair_Rounds (Rounds : Positive; Swap : Boolean) is
-      Key_0 : constant Byte := (if Swap then 16#FF# else 0);
-   begin
-      for Round in 1 .. Rounds loop
-         for T in AES_NI_4 .. VAES_256 loop
-            if Available (T) then
-               Select_Tier (T);
-               Prepare_128 (Ctx_0,
-                            AES.Construct (Bytes_16'(others => Key_0)));
-               Ctx_1 := Ctx_0;
-               Seal (CT_0 (0 .. Small - 1), Tag_0, Ctx_0);
-               CT_1 := CT_0;
-               Tag_1 := Tag_0;
-               Measure (T'Image & " round" & Round'Image & " A/A", Small,
-                        100_000, Control => True);
-               Prepare_128 (Ctx_1,
-                            AES.Construct (Bytes_16'(others => not Key_0)));
-               Seal (CT_1 (0 .. Small - 1), Tag_1, Ctx_1);
-               Measure (T'Image & " round" & Round'Image &
-                        (if Swap then " key ones vs zeros"
-                         else " key zeros vs ones"), Small, 100_000,
-                        Control => True);
-            end if;
-         end loop;
-      end loop;
-   end Key_Pair_Rounds;
 begin
-   Put_Line ("tiers: " & Names);
+   Put_Line ("dudect_aes_gcm_decrypt: pure SPARK");
    if Ada.Command_Line.Argument_Count >= 2
      and then Ada.Command_Line.Argument (1) = "keypair"
    then
-      Key_Pair_Rounds (Positive'Value (Ada.Command_Line.Argument (2)),
-                       Swap => Ada.Command_Line.Argument_Count = 3
-                       and then Ada.Command_Line.Argument (3) = "swap");
       return;
    end if;
-   for T in Tier loop
-      if Available (T) then
-         Select_Tier (T);
-         declare
-            Small_Count : constant Positive :=
-              (if T = Portable then 20_000 else 100_000);
-            Big_Count : constant Positive :=
-              (if T = Portable then 4_000 else 40_000);
-         begin
-            --  A/A control: both classes identical. Any |t| >= 4.5 here
-            --  is the noise floor of this machine, not a leak; it is
-            --  reported but does not fail the run.
-            Prepare_128 (Ctx_0, AES.Construct (Bytes_16'(others => 0)));
-            Ctx_1 := Ctx_0;
-            Seal (CT_0 (0 .. Small - 1), Tag_0, Ctx_0);
-            CT_1 := CT_0;
-            Tag_1 := Tag_0;
-            Measure (T'Image & " A/A 1KiB identical classes (noise floor)",
-                     Small, Small_Count, Control => True);
+   declare
+      Small_Count : constant Positive := 20_000;
+      Big_Count   : constant Positive := 4_000;
+   begin
+      --  A/A control: both classes identical. Any |t| >= 4.5 here
+      --  is the noise floor of this machine, not a leak; it is
+      --  reported but does not fail the run.
+      Prepare_128 (Ctx_0, AES.Construct (Bytes_16'(others => 0)));
+      Ctx_1 := Ctx_0;
+      Seal (CT_0 (0 .. Small - 1), Tag_0, Ctx_0);
+      CT_1 := CT_0;
+      Tag_1 := Tag_0;
+      Measure ("A/A 1KiB identical classes (noise floor)",
+               Small, Small_Count, Control => True);
 
-            --  tag: one key, authentic vs forged, 16 KiB.
-            Prepare_128 (Ctx_0, AES.Construct (Bytes_16'(others => 0)));
-            Ctx_1 := Ctx_0;
-            Seal (CT_0, Tag_0, Ctx_0);
-            CT_1 := CT_0;
-            Tag_1 := Tag_0;
-            Tag_1 (15) := Tag_1 (15) xor 1;
-            Measure (T'Image & " 16KiB authentic vs forged tag", Big,
-                     Big_Count);
+      --  tag: one key, authentic vs forged, 16 KiB.
+      Prepare_128 (Ctx_0, AES.Construct (Bytes_16'(others => 0)));
+      Ctx_1 := Ctx_0;
+      Seal (CT_0, Tag_0, Ctx_0);
+      CT_1 := CT_0;
+      Tag_1 := Tag_0;
+      Tag_1 (15) := Tag_1 (15) xor 1;
+      Measure ("16KiB authentic vs forged tag", Big, Big_Count);
 
-            --  The same classes at 1 KiB with a branch on Status added
-            --  after the call: the method must detect it.
-            Seal (CT_0 (0 .. Small - 1), Tag_0, Ctx_0);
-            CT_1 := CT_0;
-            Tag_1 := Tag_0;
-            Tag_1 (15) := Tag_1 (15) xor 1;
-            Measure (T'Image & " CANARY 1KiB authentic vs forged, mask"
-                     & " only when forged", Small, Small_Count,
-                     Canary => True);
+      --  The same classes at 1 KiB with a branch on Status added
+      --  after the call: the method must detect it.
+      Seal (CT_0 (0 .. Small - 1), Tag_0, Ctx_0);
+      CT_1 := CT_0;
+      Tag_1 := Tag_0;
+      Tag_1 (15) := Tag_1 (15) xor 1;
+      Measure ("CANARY 1KiB authentic vs forged, mask only when forged",
+               Small, Small_Count, Canary => True);
 
-            --  position: forged in byte 0 vs byte 15, 1 KiB.
-            Tag_0 (0) := Tag_0 (0) xor 1;
-            Measure (T'Image & " 1KiB tag wrong in byte 0 vs byte 15",
-                     Small, Small_Count);
+      --  position: forged in byte 0 vs byte 15, 1 KiB.
+      Tag_0 (0) := Tag_0 (0) xor 1;
+      Measure ("1KiB tag wrong in byte 0 vs byte 15", Small, Small_Count);
 
-            --  key: all-zero vs all-one key, authentic, 1 KiB.
-            Prepare_128 (Ctx_1, AES.Construct (Bytes_16'(others => 16#FF#)));
-            Seal (CT_0 (0 .. Small - 1), Tag_0, Ctx_0);
-            Seal (CT_1 (0 .. Small - 1), Tag_1, Ctx_1);
-            Measure (T'Image & " 1KiB key zeros vs ones", Small,
-                     Small_Count);
+      --  key: all-zero vs all-one key, authentic, 1 KiB.
+      Prepare_128 (Ctx_1, AES.Construct (Bytes_16'(others => 16#FF#)));
+      Seal (CT_0 (0 .. Small - 1), Tag_0, Ctx_0);
+      Seal (CT_1 (0 .. Small - 1), Tag_1, Ctx_1);
+      Measure ("1KiB key zeros vs ones", Small, Small_Count);
 
-            --  key: two random keys (similar Hamming weight), 1 KiB.
-            --  Separates a dependence on key values from the power and
-            --  frequency effect of extreme Hamming weights (Hertzbleed).
-            Prepare_128 (Ctx_0, AES.Construct (Bytes_16'
-              (16#3C#, 16#A1#, 16#5E#, 16#07#, 16#D2#, 16#94#, 16#6B#, 16#F0#,
-               16#18#, 16#C7#, 16#2D#, 16#85#, 16#E9#, 16#4A#, 16#73#, 16#1F#)));
-            Prepare_128 (Ctx_1, AES.Construct (Bytes_16'
-              (16#9B#, 16#04#, 16#E6#, 16#71#, 16#2F#, 16#D8#, 16#53#, 16#AC#,
-               16#C1#, 16#6E#, 16#38#, 16#97#, 16#0D#, 16#F4#, 16#25#, 16#BA#)));
-            Seal (CT_0 (0 .. Small - 1), Tag_0, Ctx_0);
-            Seal (CT_1 (0 .. Small - 1), Tag_1, Ctx_1);
-            Measure (T'Image & " 1KiB key random A vs random B", Small,
-                     Small_Count);
-         end;
-      end if;
-   end loop;
+      --  key: two random keys (similar Hamming weight), 1 KiB.
+      --  Separates a dependence on key values from the power and
+      --  frequency effect of extreme Hamming weights (Hertzbleed).
+      Prepare_128 (Ctx_0, AES.Construct (Bytes_16'
+        (16#3C#, 16#A1#, 16#5E#, 16#07#, 16#D2#, 16#94#, 16#6B#, 16#F0#,
+         16#18#, 16#C7#, 16#2D#, 16#85#, 16#E9#, 16#4A#, 16#73#, 16#1F#)));
+      Prepare_128 (Ctx_1, AES.Construct (Bytes_16'
+        (16#9B#, 16#04#, 16#E6#, 16#71#, 16#2F#, 16#D8#, 16#53#, 16#AC#,
+         16#C1#, 16#6E#, 16#38#, 16#97#, 16#0D#, 16#F4#, 16#25#, 16#BA#)));
+      Seal (CT_0 (0 .. Small - 1), Tag_0, Ctx_0);
+      Seal (CT_1 (0 .. Small - 1), Tag_1, Ctx_1);
+      Measure ("1KiB key random A vs random B", Small, Small_Count);
+   end;
    Clear (Ctx_0);
    Clear (Ctx_1);
    Clear (Work_Ctx);

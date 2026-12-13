@@ -33,10 +33,8 @@ jobs:
 
       - name: Build and smoke test
         run: nix develop --command bash ci/check.sh
-      - name: Differential fuzz (tiers vs proven SPARK, 60 s)
+      - name: Differential fuzz (pure SPARK vs oracles, 60 s)
         run: nix develop --command bash ci/fuzz.sh 60
-      - name: Instruction-set gate (DOIT allowlists)
-        run: nix develop --command bash ci/mnemonics.sh
 
   ctgrind:
     env:
@@ -54,5 +52,5 @@ jobs:
 
       - name: Constant-time ctgrind checks
         run: nix develop --command bash ci/timing.sh ctgrind
-      - name: Constant-time ctgrind checks (portable + emulated U128)
-        run: CTGRIND_PORTABLE=1 SPARKTLSCRYPTO_U128=emulated nix develop --command bash ci/timing.sh ctgrind
+      - name: Constant-time ctgrind checks (emulated U128)
+        run: SPARKTLSCRYPTO_U128=emulated nix develop --command bash ci/timing.sh ctgrind

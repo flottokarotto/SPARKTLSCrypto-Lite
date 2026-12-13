@@ -9,17 +9,14 @@ export NO_COLOR=1
 . "$ROOT/ci/flake-loader.sh"
 
 # OpenSSL EVP is an independent oracle, linked only into this test.
-for tier in enabled disabled; do
-    echo "== prepared AES-GCM differential tests: $tier =="
-    SPARKTLSCRYPTO_ASM="$tier" \
-    SPARKTLSCRYPTO_RUNTIME_CHECKS=enabled \
-    SPARKTLSCRYPTO_CONTRACTS=enabled \
-        alr -n --no-tty exec -- gprbuild -s -P tests/prepared/prepared.gpr \
-            test_prepared.adb test_decrypt.adb -j"${JOBS:-0}"
-    use_flake_loader tests/prepared/bin/test_prepared tests/prepared/bin/test_decrypt
-    tests/prepared/bin/test_prepared
-    tests/prepared/bin/test_decrypt
-done
+echo "== prepared AES-GCM differential tests =="
+SPARKTLSCRYPTO_RUNTIME_CHECKS=enabled \
+SPARKTLSCRYPTO_CONTRACTS=enabled \
+    alr -n --no-tty exec -- gprbuild -s -P tests/prepared/prepared.gpr \
+        test_prepared.adb test_decrypt.adb -j"${JOBS:-0}"
+use_flake_loader tests/prepared/bin/test_prepared tests/prepared/bin/test_decrypt
+tests/prepared/bin/test_prepared
+tests/prepared/bin/test_decrypt
 
 # Restore the caller's configuration before subsequent CI lanes. Without -s,
 # GPRbuild can keep the checked objects when the requested switches change.

@@ -19,7 +19,6 @@ with SPARKNaCl; use SPARKNaCl;
 with SPARKNaCl.AES;
 with SPARKTLSCrypto.AES_GCM; use SPARKTLSCrypto.AES_GCM;
 with Ctgrind;
-with Gcm_Tiers; use Gcm_Tiers;
 
 procedure Ct_Decrypt_Prepared is
    Key   : Bytes_32 := (others => 42);
@@ -87,28 +86,23 @@ procedure Ct_Decrypt_Prepared is
    Lengths : constant array (Positive range <>) of N32 :=
      (319, 320, 511, 512, 513, 1024, 4097, 16_384, 16_385);
 begin
-   Put_Line ("ct_decrypt_prepared: tiers " & Names);
+   Put_Line ("ct_decrypt_prepared: pure SPARK");
    Secret (Key);
    Secret (Nonce);
    Secret (AAD);
    Secret (Plain);
    AES.Construct (K128, Key (0 .. 15));
    AES.Construct (K256, Key);
-   for T in Tier loop
-      if Available (T) then
-         Select_Tier (T);
-         for Bits in 1 .. 2 loop
-            if Bits = 1 then Prepare_128 (Context, K128);
-            else Prepare_256 (Context, K256); end if;
-            for Len in N32 range 0 .. 300 loop
-               Run (Bits * 128, Len);
-            end loop;
-            for Len of Lengths loop
-               Run (Bits * 128, Len);
-            end loop;
-            Clear (Context);
-         end loop;
-      end if;
+   for Bits in 1 .. 2 loop
+      if Bits = 1 then Prepare_128 (Context, K128);
+      else Prepare_256 (Context, K256); end if;
+      for Len in N32 range 0 .. 300 loop
+         Run (Bits * 128, Len);
+      end loop;
+      for Len of Lengths loop
+         Run (Bits * 128, Len);
+      end loop;
+      Clear (Context);
    end loop;
    AES.Sanitize (K128);
    AES.Sanitize (K256);

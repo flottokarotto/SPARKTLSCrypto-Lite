@@ -24,7 +24,6 @@ project Timing is
                  "ct_aead_decrypt.adb",
                  "ct_decrypt_prepared.adb",
                  "ct_decrypt_status_leak.adb",
-                 "ct_mask_bytes.adb",
                  "ct_rfc6979.adb",
                  "ct_hmac.adb",
                  "ct_rsa_sign_plain.adb",
@@ -43,9 +42,9 @@ project Timing is
       --  units, while runtime CPUID dispatch under Valgrind selects the
       --  scalar paths we want to inspect.
       for Default_Switches ("Ada") use
-        ("-O2", "-g", "-gnatp", "-march=x86-64-v2");
+        ("-O2", "-g", "-gnatp");
       for Default_Switches ("C") use
-        ("-O2", "-g", "-march=x86-64-v2");
+        ("-O2", "-g");
    end Compiler;
 end Timing;
 

@@ -30,10 +30,6 @@ with Interfaces.C;
 with System;
 with SPARKNaCl; use SPARKNaCl;
 with SPARKNaCl.AES;
-with SPARKTLSCrypto.AES_NI;
-with SPARKTLSCrypto.GHASH_NI;
-with SPARKTLSCrypto.AES_GCM_AVX2;
-with SPARKTLSCrypto.AES_GCM_AVX512;
 with SPARKTLSCrypto.AES_GCM; use SPARKTLSCrypto.AES_GCM;
 with SPARKTLSCrypto.AES_GCM.Testing;
 with System.Storage_Elements;
@@ -52,35 +48,6 @@ procedure Test_Decrypt is
                   Input, Output : System.Address; Len : Interfaces.C.int;
                   Tag : System.Address) return Interfaces.C.int
      with Import, Convention => C, External_Name => "openssl_gcm_open";
-
-   ----------------------------------------------------------------------------
-   --  Tiers
-   ----------------------------------------------------------------------------
-
-   type Tier is (Portable, AES_NI_4, VAES_256, VAES_512);
-
-   Have_AESNI  : constant Boolean := SPARKTLSCrypto.AES_NI.Has_AESNI;
-   Have_PCLMUL : constant Boolean := SPARKTLSCrypto.GHASH_NI.Has_PCLMULQDQ;
-   Have_VAES2  : constant Boolean :=
-     SPARKTLSCrypto.AES_GCM_AVX2.Has_VAES_AVX2;
-   Have_VAES5  : constant Boolean :=
-     SPARKTLSCrypto.AES_GCM_AVX512.Has_AVX512_AES_GCM;
-
-   Available : constant array (Tier) of Boolean :=
-     (Portable => True,
-      AES_NI_4 => Have_AESNI and Have_PCLMUL,
-      VAES_256 => Have_VAES2,
-      VAES_512 => Have_VAES5);
-
-   procedure Select_Tier (T : Tier) is
-   begin
-      SPARKTLSCrypto.AES_NI.Has_AESNI := Have_AESNI and T /= Portable;
-      SPARKTLSCrypto.GHASH_NI.Has_PCLMULQDQ := Have_PCLMUL and T /= Portable;
-      SPARKTLSCrypto.AES_GCM_AVX2.Has_VAES_AVX2 :=
-        Have_VAES2 and T = VAES_256;
-      SPARKTLSCrypto.AES_GCM_AVX512.Has_AVX512_AES_GCM :=
-        Have_VAES5 and T = VAES_512;
-   end Select_Tier;
 
    ----------------------------------------------------------------------------
    --  Helpers
@@ -107,11 +74,10 @@ procedure Test_Decrypt is
    Guard : constant Byte := 16#A5#;
    Pad   : constant N32 := 64;   --  guard bytes on each side
 
-   --  Decrypt CT (with Tag) at Offset in a guarded buffer under tier T and
-   --  return the status; Out_Buf receives the result.
+   --  Decrypt CT (with Tag) at Offset in a guarded buffer and return the
+   --  status; Out_Buf receives the result.
    procedure Decrypt_At
-     (T       : Tier;
-      Bits    : Positive;
+     (Bits    : Positive;
       Key     : Bytes_32;
       Nonce   : Bytes_12;
       AAD     : Byte_Seq;
@@ -128,7 +94,6 @@ procedure Test_Decrypt is
       First : constant N32 := Pad + Offset;
       Context : Prepared_Key;
    begin
-      Select_Tier (T);
       Storage (First .. First + Len - 1) := CT;
       if Mode = 0 then
          if Bits = 128 then
@@ -158,8 +123,8 @@ procedure Test_Decrypt is
       end if;
       for I in Storage'Range loop
          if I < First or I >= First + Len then
-            Check (Storage (I) = Guard, "write outside the buffer, tier " &
-                   T'Image & " len" & Len'Image & " offset" & Offset'Image);
+            Check (Storage (I) = Guard, "write outside the buffer, len" &
+                   Len'Image & " offset" & Offset'Image);
          end if;
       end loop;
       Out_Buf := Storage (First .. First + Len - 1);
@@ -175,20 +140,16 @@ procedure Test_Decrypt is
       Result : Byte_Seq (0 .. N32 (CT'Length) - 1);
       Status : Boolean;
    begin
-      for T in Tier loop
-         if Available (T) then
-            for Mode in 0 .. 1 loop
-               Decrypt_At (T, Bits, Key, Nonce, AAD, CT, Tag, Offset,
-                           Result, Status, Mode);
-               Check (Status and Result = Plain,
-                      "authentic record rejected or misdecrypted: " & What &
-                      " tier " & T'Image & " mode" & Mode'Image);
-            end loop;
-         end if;
+      for Mode in 0 .. 1 loop
+         Decrypt_At (Bits, Key, Nonce, AAD, CT, Tag, Offset,
+                     Result, Status, Mode);
+         Check (Status and Result = Plain,
+                "authentic record rejected or misdecrypted: " & What &
+                " mode" & Mode'Image);
       end loop;
    end Expect_Plain;
 
-   --  Every available tier: forged record fails with all bytes zero.
+   --  Forged record fails with all bytes zero.
    procedure Expect_Forgery
      (Bits : Positive; Key : Bytes_32; Nonce : Bytes_12; AAD : Byte_Seq;
       CT : Byte_Seq; Tag : Bytes_16; What : String;
@@ -198,17 +159,11 @@ procedure Test_Decrypt is
       Status : Boolean;
       Zero   : constant Byte_Seq (Result'Range) := (others => 0);
    begin
-      for T in Tier loop
-         if Available (T) then
-            for Mode in 0 .. (if Both_Modes then 1 else 0) loop
-               Decrypt_At (T, Bits, Key, Nonce, AAD, CT, Tag,
-                           N32 (Next_Byte mod 64), Result, Status, Mode);
-               Check (not Status, "forgery accepted: " & What & " tier " &
-                      T'Image);
-               Check (Result = Zero, "forgery left plaintext: " & What &
-                      " tier " & T'Image);
-            end loop;
-         end if;
+      for Mode in 0 .. (if Both_Modes then 1 else 0) loop
+         Decrypt_At (Bits, Key, Nonce, AAD, CT, Tag,
+                     N32 (Next_Byte mod 64), Result, Status, Mode);
+         Check (not Status, "forgery accepted: " & What);
+         Check (Result = Zero, "forgery left plaintext: " & What);
       end loop;
       Forgeries := Forgeries + 1;
    end Expect_Forgery;
@@ -250,29 +205,23 @@ procedure Test_Decrypt is
       Expect_Plain (Bits, Key, Nonce, AAD, CT, Tag, Plain, Offset,
                     "len" & Len'Image & " aad" & AAD_Len'Image);
 
-      --  Prepared encryption on every tier gives OpenSSL's record.
+      --  Prepared encryption gives OpenSSL's record.
       if Len > 0 then
-         for T in Tier loop
-            if Available (T) then
-               declare
-                  Context : Prepared_Key;
-                  Buf     : Byte_Seq := Plain;
-                  Our_Tag : Bytes_16;
-               begin
-                  Select_Tier (T);
-                  if Bits = 128 then
-                     Prepare_128 (Context, AES.Construct (Key (0 .. 15)));
-                  else
-                     Prepare_256 (Context, AES.Construct (Key));
-                  end if;
-                  Encrypt_Prepared (Buf, Our_Tag, Nonce, Context, AAD);
-                  Check (Buf = CT and Our_Tag = Tag,
-                         "Encrypt_Prepared disagrees with OpenSSL, tier " &
-                         T'Image & " len" & Len'Image);
-                  Clear (Context);
-               end;
+         declare
+            Context : Prepared_Key;
+            Buf     : Byte_Seq := Plain;
+            Our_Tag : Bytes_16;
+         begin
+            if Bits = 128 then
+               Prepare_128 (Context, AES.Construct (Key (0 .. 15)));
+            else
+               Prepare_256 (Context, AES.Construct (Key));
             end if;
-         end loop;
+            Encrypt_Prepared (Buf, Our_Tag, Nonce, Context, AAD);
+            Check (Buf = CT and Our_Tag = Tag,
+                   "Encrypt_Prepared disagrees with OpenSSL, len" & Len'Image);
+            Clear (Context);
+         end;
       end if;
 
       --  The existing copying one-shot API (the independent reference).
@@ -280,11 +229,6 @@ procedure Test_Decrypt is
          M : Byte_Seq (CT'Range);
          Valid : Boolean;
       begin
-         for T in Tier loop
-            if Available (T) then
-               Select_Tier (T);
-            end if;
-         end loop;
          if Bits = 128 then
             Decrypt (M, Valid, Tag, CT, Nonce,
                      AES.Construct (Key (0 .. 15)), AAD);
@@ -384,67 +328,61 @@ procedure Test_Decrypt is
                    CT_Store'Address, Interfaces.C.int (Len),
                    Tag'Address) = 1, "OpenSSL seal");
       CT := CT_Store (CT'Range);
-      for T in Tier loop
-         if Available (T) then
-            Select_Tier (T);
-            for At_End in Boolean loop
-               declare
-                  B_Addr : constant System.Address :=
-                    (if At_End
-                     then Guarded_Memory.At_End
-                       (Buf_Region, System.Storage_Elements.Storage_Offset (Len))
-                     else Guarded_Memory.At_Start (Buf_Region));
-                  A_Addr : constant System.Address :=
-                    (if At_End
-                     then Guarded_Memory.At_End
-                       (AAD_Region,
-                        System.Storage_Elements.Storage_Offset (AAD_Len))
-                     else Guarded_Memory.At_Start (AAD_Region));
-                  B : Byte_Seq (0 .. I32 (Len) - 1)
-                    with Import, Address => B_Addr;
-                  A : Byte_Seq (0 .. I32 (AAD_Len) - 1)
-                    with Import, Address => A_Addr;
-                  Context : Prepared_Key;
-                  Status  : Boolean;
-                  Our_Tag : Bytes_16;
-                  Bad     : Bytes_16 := Tag;
-               begin
-                  A := AAD_Store (A'Range);
-                  if Bits = 128 then
-                     Prepare_128 (Context, AES.Construct (Key (0 .. 15)));
-                  else
-                     Prepare_256 (Context, AES.Construct (Key));
-                  end if;
-                  B := CT;
-                  Decrypt_Prepared (B, Status, Tag, Nonce, Context, A);
-                  Check (Status and B = Plain, "guarded Decrypt_Prepared, tier "
-                         & T'Image & " len" & Len'Image);
-                  B := CT;
-                  if Bits = 128 then
-                     Decrypt_InPlace (B, Status, Tag, Nonce,
-                                      AES.Construct (Key (0 .. 15)), A);
-                  else
-                     Decrypt_InPlace_256 (B, Status, Tag, Nonce,
-                                          AES.Construct (Key), A);
-                  end if;
-                  Check (Status and B = Plain, "guarded Decrypt_InPlace, tier "
-                         & T'Image & " len" & Len'Image);
-                  if Len > 0 then
-                     Encrypt_Prepared (B, Our_Tag, Nonce, Context, A);
-                     Check (B = CT and Our_Tag = Tag, "guarded Encrypt_Prepared"
-                            & ", tier " & T'Image & " len" & Len'Image);
-                  end if;
-                  Bad (3) := Bad (3) xor 16#40#;
-                  B := CT;
-                  Decrypt_Prepared (B, Status, Bad, Nonce, Context, A);
-                  Check (not Status and B = Byte_Seq'(B'Range => 0),
-                         "guarded forgery, tier " & T'Image & " len" &
-                         Len'Image);
-                  Clear (Context);
-                  Guarded_Runs := Guarded_Runs + 1;
-               end;
-            end loop;
-         end if;
+      for At_End in Boolean loop
+         declare
+            B_Addr : constant System.Address :=
+              (if At_End
+               then Guarded_Memory.At_End
+                 (Buf_Region, System.Storage_Elements.Storage_Offset (Len))
+               else Guarded_Memory.At_Start (Buf_Region));
+            A_Addr : constant System.Address :=
+              (if At_End
+               then Guarded_Memory.At_End
+                 (AAD_Region,
+                  System.Storage_Elements.Storage_Offset (AAD_Len))
+               else Guarded_Memory.At_Start (AAD_Region));
+            B : Byte_Seq (0 .. I32 (Len) - 1)
+              with Import, Address => B_Addr;
+            A : Byte_Seq (0 .. I32 (AAD_Len) - 1)
+              with Import, Address => A_Addr;
+            Context : Prepared_Key;
+            Status  : Boolean;
+            Our_Tag : Bytes_16;
+            Bad     : Bytes_16 := Tag;
+         begin
+            A := AAD_Store (A'Range);
+            if Bits = 128 then
+               Prepare_128 (Context, AES.Construct (Key (0 .. 15)));
+            else
+               Prepare_256 (Context, AES.Construct (Key));
+            end if;
+            B := CT;
+            Decrypt_Prepared (B, Status, Tag, Nonce, Context, A);
+            Check (Status and B = Plain, "guarded Decrypt_Prepared, len"
+                   & Len'Image);
+            B := CT;
+            if Bits = 128 then
+               Decrypt_InPlace (B, Status, Tag, Nonce,
+                                AES.Construct (Key (0 .. 15)), A);
+            else
+               Decrypt_InPlace_256 (B, Status, Tag, Nonce,
+                                    AES.Construct (Key), A);
+            end if;
+            Check (Status and B = Plain, "guarded Decrypt_InPlace, len"
+                   & Len'Image);
+            if Len > 0 then
+               Encrypt_Prepared (B, Our_Tag, Nonce, Context, A);
+               Check (B = CT and Our_Tag = Tag, "guarded Encrypt_Prepared"
+                      & ", len" & Len'Image);
+            end if;
+            Bad (3) := Bad (3) xor 16#40#;
+            B := CT;
+            Decrypt_Prepared (B, Status, Bad, Nonce, Context, A);
+            Check (not Status and B = Byte_Seq'(B'Range => 0),
+                   "guarded forgery, len" & Len'Image);
+            Clear (Context);
+            Guarded_Runs := Guarded_Runs + 1;
+         end;
       end loop;
    end Guarded_Case;
 
@@ -455,10 +393,7 @@ procedure Test_Decrypt is
    Flip_Lengths : constant array (Positive range <>) of N32 :=
      (0, 1, 15, 16, 17, 63, 64, 65, 255, 256, 257);
 begin
-   Put_Line ("tiers: portable" &
-             (if Available (AES_NI_4) then " aes-ni" else "") &
-             (if Available (VAES_256) then " vaes-256" else "") &
-             (if Available (VAES_512) then " vaes-512" else ""));
+   Put_Line ("test_decrypt: pure SPARK");
    for B in 1 .. 2 loop
       declare
          Bits : constant Positive := B * 128;
@@ -492,35 +427,29 @@ begin
    --  tier when any single byte of its known answers is altered. Altering
    --  a byte of a CAVP FAIL vector gives another forgery: still rejected,
    --  so the self-test still passes.
-   for T in Tier loop
-      if Available (T) then
-         Select_Tier (T);
-         declare
-            OK : Boolean;
-         begin
-            Self_Test (OK);
-            Check (OK, "self-test fails on tier " & T'Image);
-            for Flip in N32 range 0 .. SPARKTLSCrypto.AES_GCM.Testing.KAT_Bytes - 1 loop
-               SPARKTLSCrypto.AES_GCM.Testing.Self_Test_Altered (Flip, OK);
-               if SPARKTLSCrypto.AES_GCM.Testing.Fail_Vector_Byte (Flip) then
-                  Check (OK, "self-test fails with FAIL-vector byte" &
-                         Flip'Image & " altered, tier " & T'Image);
-               else
-                  Check (not OK, "self-test passes with known-answer byte" &
-                         Flip'Image & " altered, tier " & T'Image);
-               end if;
-            end loop;
-            SPARKTLSCrypto.AES_GCM.Testing.Self_Test_Altered
-              (SPARKTLSCrypto.AES_GCM.Testing.KAT_Bytes, OK);
-            Check (OK, "self-test fails with nothing altered");
-         end;
-      end if;
-   end loop;
-   Put_Line ("PASS: AES-GCM self-test on every tier; it fails when any" &
+   declare
+      OK : Boolean;
+   begin
+      Self_Test (OK);
+      Check (OK, "self-test failed");
+      for Flip in N32 range 0 .. SPARKTLSCrypto.AES_GCM.Testing.KAT_Bytes - 1 loop
+         SPARKTLSCrypto.AES_GCM.Testing.Self_Test_Altered (Flip, OK);
+         if SPARKTLSCrypto.AES_GCM.Testing.Fail_Vector_Byte (Flip) then
+            Check (OK, "self-test fails with FAIL-vector byte" &
+                   Flip'Image & " altered");
+         else
+            Check (not OK, "self-test passes with known-answer byte" &
+                   Flip'Image & " altered");
+         end if;
+      end loop;
+      SPARKTLSCrypto.AES_GCM.Testing.Self_Test_Altered
+        (SPARKTLSCrypto.AES_GCM.Testing.KAT_Bytes, OK);
+      Check (OK, "self-test fails with nothing altered");
+   end;
+   Put_Line ("PASS: AES-GCM self-test; it fails when any" &
              " known-answer byte is altered (520 of 906), and still passes" &
              " when a byte of a FAIL vector is (386)");
 
-   Select_Tier (Tier'First);
    Put_Line ("PASS: guarded-page records (buffer and AAD at a PROT_NONE" &
              " page, both ends):" & Guarded_Runs'Image);
    Put_Line ("PASS: AES-GCM decrypt records" & Records'Image &

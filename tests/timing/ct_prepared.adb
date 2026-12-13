@@ -4,8 +4,6 @@ with Interfaces.C;
 with SPARKNaCl; use SPARKNaCl;
 with SPARKNaCl.AES;
 with SPARKTLSCrypto.AES_GCM; use SPARKTLSCrypto.AES_GCM;
-with SPARKTLSCrypto.AES_NI;
-with SPARKTLSCrypto.AES_GCM_AVX512;
 with Ctgrind;
 procedure Ct_Prepared is
    Key : Bytes_32 := (others => 42);
@@ -17,8 +15,6 @@ procedure Ct_Prepared is
    K128 : AES.AES128_Key;
    K256 : AES.AES256_Key;
 begin
-   Put_Line ("AESNI=" & SPARKTLSCrypto.AES_NI.Has_AESNI'Image &
-             " AVX512=" & SPARKTLSCrypto.AES_GCM_AVX512.Has_AVX512_AES_GCM'Image);
    Ctgrind.Make_Undefined (Key'Address, Interfaces.C.size_t (Key'Length));
    AES.Construct (K128, Key (0 .. 15)); AES.Construct (K256, Key);
    for Bits in 1 .. 2 loop

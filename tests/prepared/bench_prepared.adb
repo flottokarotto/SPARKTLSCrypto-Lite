@@ -6,10 +6,6 @@ with Interfaces.C;
 with System;
 with SPARKNaCl; use SPARKNaCl;
 with SPARKNaCl.AES;
-with SPARKTLSCrypto.AES_NI;
-with SPARKTLSCrypto.GHASH_NI;
-with SPARKTLSCrypto.AES_GCM_AVX512;
-with SPARKTLSCrypto.AES_GCM_AVX2;
 with SPARKTLSCrypto.AES_GCM; use SPARKTLSCrypto.AES_GCM;
 
 --  Two sections, both printed as CSV (sample zero is warmup):
@@ -187,11 +183,6 @@ procedure Bench_Prepared is
    procedure AEAD_Section is
       Results : Result_Table;
    begin
-      Put_Line ("AESNI=" & SPARKTLSCrypto.AES_NI.Has_AESNI'Image &
-                " PCLMULQDQ=" & SPARKTLSCrypto.GHASH_NI.Has_PCLMULQDQ'Image &
-                " VAES256=" & SPARKTLSCrypto.AES_GCM_AVX2.Has_VAES_AVX2'Image &
-                " AVX512=" &
-                SPARKTLSCrypto.AES_GCM_AVX512.Has_AVX512_AES_GCM'Image);
       Put_Line ("sample,bits,length,impl,ns_per_record");
       for Bits in 1 .. 2 loop
          declare
@@ -326,34 +317,8 @@ procedure Bench_Prepared is
    Which : constant String :=
      (if Ada.Command_Line.Argument_Count > 0
       then Ada.Command_Line.Argument (1) else "all");
-   Tier : constant String :=
-     (if Ada.Command_Line.Argument_Count > 1
-      then Ada.Command_Line.Argument (2) else "");
 begin
-   if Tier /= "" then
-      declare
-         use SPARKTLSCrypto;
-         Ok : constant Boolean :=
-           (if Tier = "portable" then True
-            elsif Tier = "aes-ni" then AES_NI.Has_AESNI
-            elsif Tier = "vaes-256" then AES_GCM_AVX2.Has_VAES_AVX2
-            elsif Tier = "vaes-512" then AES_GCM_AVX512.Has_AVX512_AES_GCM
-            else False);
-      begin
-         if not Ok then
-            Fail ("tier " & Tier & " unknown or absent on this CPU");
-         end if;
-         AES_NI.Has_AESNI := AES_NI.Has_AESNI and Tier /= "portable";
-         GHASH_NI.Has_PCLMULQDQ :=
-           GHASH_NI.Has_PCLMULQDQ and Tier /= "portable";
-         AES_GCM_AVX2.Has_VAES_AVX2 :=
-           AES_GCM_AVX2.Has_VAES_AVX2 and Tier = "vaes-256";
-         AES_GCM_AVX512.Has_AVX512_AES_GCM :=
-           AES_GCM_AVX512.Has_AVX512_AES_GCM and Tier = "vaes-512";
-         Slow := Tier = "portable";
-         Put_Line ("tier: " & Tier);
-      end;
-   end if;
+   Slow := True;
    if Which = "all" or Which = "prepared" then
       Prepared_Section;
    end if;

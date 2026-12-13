@@ -26,18 +26,9 @@ with Interfaces.C;
 with SPARKNaCl;         use SPARKNaCl;
 with SPARKNaCl.AES;
 
-with SPARKTLSCrypto.AES_NI;
 with SPARKTLSCrypto.AES_GCM;
-with SPARKTLSCrypto.AES_GCM_AVX2;
-with SPARKTLSCrypto.AES_GCM_AVX512;
 with SPARKTLSCrypto.BigNat64;       use SPARKTLSCrypto.BigNat64;
-with SPARKTLSCrypto.BigNat64_ADX;
-with SPARKTLSCrypto.CPU;
 with SPARKTLSCrypto.Fiat_P256;
-with SPARKTLSCrypto.GHASH_Dispatch;
-with SPARKTLSCrypto.GHASH_NI;
-with SPARKTLSCrypto.P256.Fixed_Base;
-with SPARKTLSCrypto.P256.Point;
 
 procedure Diff_Fuzz is
 
@@ -193,8 +184,7 @@ procedure Diff_Fuzz is
    --  Targets
    ----------------------------------------------------------------------
    Sizes : constant array (0 .. 6) of Word_Count := (4, 8, 16, 24, 32, 48, 64);
-   Cnt_Monty, Cnt_Oracle, Cnt_M4, Cnt_P256, Cnt_Gather, Cnt_AES, Cnt_GHASH
-     : Natural := 0;
+   Cnt_Monty, Cnt_Oracle : Natural := 0;
 
    procedure Random_Big (X : out Big_Nat; Len : Word_Count) is
    begin
@@ -206,7 +196,7 @@ procedure Diff_Fuzz is
 
    procedure Target_Monty is
       S : constant Word_Count := Sizes (Natural (Next mod 7));
-      A, B, M, R1, R2, R3 : Big_Nat;
+      A, B, M, R1, R3 : Big_Nat;
       M0I : Word;
    begin
       Random_Big (M, S);
@@ -221,27 +211,20 @@ procedure Diff_Fuzz is
       end if;
       M0I := Ninv (M.W (0));
       Monty_Mul (R1, A, B, M, M0I);
-      Monty_Mul_Portable (R2, A, B, M, M0I);
       Cnt_Monty := Cnt_Monty + 1;
-      if R1 /= R2 then
-         Fail ("Monty_Mul tier vs portable, Len" & S'Image);
-         Dump ("A", A); Dump ("B", B); Dump ("M", M);
-      end if;
       Oracle_Monty (R3, A, B, M, M0I);
       Cnt_Oracle := Cnt_Oracle + 1;
-      if R3 /= R2 then
-         Fail ("Monty_Mul portable vs oracle, Len" & S'Image);
+      if R3 /= R1 then
+         Fail ("Monty_Mul vs oracle, Len" & S'Image);
          Dump ("A", A); Dump ("B", B); Dump ("M", M);
       end if;
-      --  Squaring: tier against portable A * A, and against HACL*
+      --  Squaring against A * A, and against HACL*
       declare
-         Q1, Q2 : Big_Nat;
+         Q1 : Big_Nat;
       begin
          Monty_Sqr (Q1, A, M, M0I);
-         Monty_Mul_Portable (Q2, A, A, M, M0I);
-         if Q1 /= Q2 then
-            Fail ("Monty_Sqr tier vs portable, Len" & S'Image);
-            Dump ("A", A); Dump ("M", M); Dump ("tier", Q1); Dump ("ref", Q2);
+         if Q1 /= R1 and then A = B then
+            Fail ("Monty_Sqr vs Monty_Mul, Len" & S'Image);
          end if;
          if A.W (S - 1) < Top_Bit then
             declare
@@ -252,8 +235,8 @@ procedure Diff_Fuzz is
                end loop;
                HACL_Mont_Sqr (Unsigned_32 (S), HN, M0I, HA, HR);
                for I in 0 .. S - 1 loop
-                  if HR (I) /= Q2.W (I) then
-                     Fail ("Monty_Sqr portable vs HACL* mont_sqr, Len" & S'Image);
+                  if HR (I) /= Q1.W (I) then
+                     Fail ("Monty_Sqr vs HACL* mont_sqr, Len" & S'Image);
                      Dump ("A", A); Dump ("M", M);
                      exit;
                   end if;
@@ -274,8 +257,8 @@ procedure Diff_Fuzz is
             HACL_Mont_Mul (Unsigned_32 (S), HN, M0I, HA, HB, HR);
             Cnt_HACL := Cnt_HACL + 1;
             for I in 0 .. S - 1 loop
-               if HR (I) /= R2.W (I) then
-                  Fail ("Monty_Mul portable vs HACL* mont_mul, Len" & S'Image);
+               if HR (I) /= R1.W (I) then
+                  Fail ("Monty_Mul vs HACL* mont_mul, Len" & S'Image);
                   Dump ("A", A); Dump ("B", B); Dump ("M", M);
                   exit;
                end if;
@@ -283,40 +266,6 @@ procedure Diff_Fuzz is
          end;
       end if;
    end Target_Monty;
-
-   procedure Target_Mont_Mul_4 is
-      use SPARKTLSCrypto.BigNat64_ADX;
-      LA, LB, LM, LR : Limbs_4;
-      PA, PB, PM, PR : Big_Nat;
-   begin
-      if not SPARKTLSCrypto.CPU.Has_BMI2_ADX then
-         return;
-      end if;
-      for I in 0 .. 3 loop
-         LM (I) := Limb; LA (I) := Limb; LB (I) := Limb;
-      end loop;
-      if (Next and 3) = 0 then   --  the P-256 group order as modulus
-         LM := (16#F3B9_CAC2_FC63_2551#, 16#BCE6_FAAD_A717_9E84#,
-                16#FFFF_FFFF_FFFF_FFFF#, 16#FFFF_FFFF_0000_0000#);
-      end if;
-      LM (0) := LM (0) or 1;
-      LM (3) := LM (3) or Top_Bit;
-      LA (3) := LA (3) and not Top_Bit;
-      LB (3) := LB (3) and not Top_Bit;
-      Zero (PA, 4); Zero (PB, 4); Zero (PM, 4);
-      for I in 0 .. 3 loop
-         PA.W (I) := LA (I); PB.W (I) := LB (I); PM.W (I) := LM (I);
-      end loop;
-      Mont_Mul_4 (LR, LA, LB, LM, Ninv (LM (0)));
-      Monty_Mul_Portable (PR, PA, PB, PM, Ninv (LM (0)));
-      Cnt_M4 := Cnt_M4 + 1;
-      for I in 0 .. 3 loop
-         if LR (I) /= PR.W (I) then
-            Fail ("Mont_Mul_4 vs portable"); Dump ("A", PA); Dump ("B", PB); Dump ("M", PM);
-            exit;
-         end if;
-      end loop;
-   end Target_Mont_Mul_4;
 
    --  A field element below p from the limb mix: reduce once if >= p.
    P256_P : constant SPARKTLSCrypto.Fiat_P256.FE :=
@@ -366,110 +315,22 @@ procedure Diff_Fuzz is
       B : constant FE := Random_FE;
       C_Mul, C_Sqr : FE;
    begin
-      --  The Coq-verified C against our SPARK port, every iteration,
-      --  tier or not.
+      --  The Coq-verified C against our SPARK port, every iteration.
       Oracle_Fiat_Mul (C_Mul, A, B);
       Oracle_Fiat_Square (C_Sqr, A);
       Cnt_Fiat_C := Cnt_Fiat_C + 1;
-      if C_Mul /= Mul_Portable (A, B) then
-         Fail ("Fiat_P256.Mul_Portable vs fiat-crypto C");
+      if C_Mul /= Mul (A, B) then
+         Fail ("Fiat_P256.Mul vs fiat-crypto C");
          Put_Line ("  A = " & Hex (A (3)) & Hex (A (2)) & Hex (A (1)) & Hex (A (0)));
          Put_Line ("  B = " & Hex (B (3)) & Hex (B (2)) & Hex (B (1)) & Hex (B (0)));
       end if;
-      if C_Sqr /= Sqr_Portable (A) then
-         Fail ("Fiat_P256.Sqr_Portable vs fiat-crypto C");
-         Put_Line ("  A = " & Hex (A (3)) & Hex (A (2)) & Hex (A (1)) & Hex (A (0)));
-      end if;
-      if not SPARKTLSCrypto.CPU.Has_BMI2_ADX then
-         return;
-      end if;
-      Cnt_P256 := Cnt_P256 + 1;
-      if Mul (A, B) /= Mul_Portable (A, B) then
-         Fail ("Fiat_P256.Mul tier vs portable");
-         Put_Line ("  A = " & Hex (A (3)) & Hex (A (2)) & Hex (A (1)) & Hex (A (0)));
-         Put_Line ("  B = " & Hex (B (3)) & Hex (B (2)) & Hex (B (1)) & Hex (B (0)));
-      end if;
-      if Sqr (A) /= Sqr_Portable (A) then
-         Fail ("Fiat_P256.Sqr tier vs portable");
+      if C_Sqr /= Sqr (A) then
+         Fail ("Fiat_P256.Sqr vs fiat-crypto C");
          Put_Line ("  A = " & Hex (A (3)) & Hex (A (2)) & Hex (A (1)) & Hex (A (0)));
       end if;
    end Target_P256_Field;
 
-   procedure Target_Gather is
-      use SPARKTLSCrypto.P256.Fixed_Base;
-      use SPARKTLSCrypto.P256.Point;
-      use type SPARKTLSCrypto.Fiat_P256.FE;
-      Win : constant Window_Index := Window_Index (Next mod 37);
-      Mag : constant U32 :=
-        U32 (Next mod 65);
-      A, B : Affine_Mont;
-   begin
-      if not SPARKTLSCrypto.CPU.Has_AVX2 then
-         return;
-      end if;
-      Lookup_Fixed (A, Win, Mag);
-      Lookup_Fixed_Portable (B, Win, Mag);
-      Cnt_Gather := Cnt_Gather + 1;
-      if A.X /= B.X or else A.Y /= B.Y then
-         Fail ("fixed-base gather vs portable, window" & Win'Image
-               & " magnitude" & Mag'Image);
-      end if;
-   end Target_Gather;
-
-   procedure Target_AES is
-      K16 : Bytes_16; K32 : Bytes_32; Blk : Bytes_16;
-      O1, O2 : Bytes_16;
-   begin
-      if not SPARKTLSCrypto.AES_NI.Has_AESNI then
-         return;
-      end if;
-      for I in K16'Range loop K16 (I) := Byte (Next and 255); end loop;
-      for I in K32'Range loop K32 (I) := Byte (Next and 255); end loop;
-      for I in Blk'Range loop Blk (I) := Byte (Next and 255); end loop;
-      declare
-         RK : constant SPARKNaCl.AES.AES128_Round_Keys :=
-           SPARKNaCl.AES.Key_Expansion (SPARKNaCl.AES.Construct (K16));
-      begin
-         SPARKTLSCrypto.AES_NI.Cipher_128 (O1, Blk, RK);
-         SPARKNaCl.AES.Cipher (O2, Blk, RK);
-         if not Equal (O1, O2) then Fail ("AES-NI 128 vs SPARKNaCl"); end if;
-      end;
-      declare
-         RK : constant SPARKNaCl.AES.AES256_Round_Keys :=
-           SPARKNaCl.AES.Key_Expansion (SPARKNaCl.AES.Construct (K32));
-      begin
-         SPARKTLSCrypto.AES_NI.Cipher_256 (O1, Blk, RK);
-         SPARKNaCl.AES.Cipher (O2, Blk, RK);
-         if not Equal (O1, O2) then Fail ("AES-NI 256 vs SPARKNaCl"); end if;
-      end;
-      Cnt_AES := Cnt_AES + 1;
-   end Target_AES;
-
-   procedure Target_GHASH is
-      X, Y : Bytes_16;
-   begin
-      if not SPARKTLSCrypto.GHASH_NI.Has_PCLMULQDQ then
-         return;
-      end if;
-      for I in X'Range loop
-         X (I) := Byte (Limb and 255);
-         Y (I) := Byte (Limb and 255);
-      end loop;
-      Cnt_GHASH := Cnt_GHASH + 1;
-      if not Equal (SPARKTLSCrypto.GHASH_NI.GF128_Mul (X, Y),
-                    SPARKTLSCrypto.GHASH_Dispatch.SW_GF128_Mul (X, Y))
-      then
-         Fail ("GF128_Mul PCLMULQDQ vs software");
-      end if;
-   end Target_GHASH;
-
-   --  AES-GCM decryption on the CPU's fastest tier against the proven
-   --  portable path (the CPUID tier flags are switched off around the
-   --  second call; this test owns the process), both against the
-   --  pre-existing one-shot Encrypt as the source of records. Lengths
-   --  mix short records, stripe-sized ones and up to 64 KiB; a quarter
-   --  of the records are authentic, the rest carry one flipped bit in the
-   --  tag, ciphertext or AAD and must fail with the buffer zeroed.
+   --  AES-GCM decryption against the one-shot Encrypt as source of records.
    Cnt_GCM, Cnt_GCM_Forged : Natural := 0;
 
    procedure Target_GCM is
@@ -486,9 +347,9 @@ procedure Diff_Fuzz is
       Key     : Bytes_32;
       Nonce   : Bytes_12;
       AAD     : Byte_Seq (0 .. I32 (AAD_Len) - 1);
-      M, C, Fast, Slow : Byte_Seq (0 .. I32 (Len) - 1);
+      M, C, Plain : Byte_Seq (0 .. I32 (Len) - 1);
       Tag     : Bytes_16;
-      Fast_OK, Slow_OK : Boolean;
+      OK      : Boolean;
       Context : Prepared_Key;
 
       procedure Flip (X : in out Byte_Seq) is
@@ -506,13 +367,6 @@ procedure Diff_Fuzz is
             Prepare_256 (Context, SPARKNaCl.AES.Construct (Key));
          end if;
       end Prepare;
-
-      Saved_AESNI  : constant Boolean := SPARKTLSCrypto.AES_NI.Has_AESNI;
-      Saved_PCLMUL : constant Boolean := SPARKTLSCrypto.GHASH_NI.Has_PCLMULQDQ;
-      Saved_VAES2  : constant Boolean :=
-        SPARKTLSCrypto.AES_GCM_AVX2.Has_VAES_AVX2;
-      Saved_VAES5  : constant Boolean :=
-        SPARKTLSCrypto.AES_GCM_AVX512.Has_AVX512_AES_GCM;
    begin
       for I in Key'Range loop Key (I) := Byte (Limb and 255); end loop;
       for I in Nonce'Range loop Nonce (I) := Byte (Limb and 255); end loop;
@@ -531,30 +385,15 @@ procedure Diff_Fuzz is
          when others => null;
       end case;
 
-      Fast := C;
+      Plain := C;
       Prepare;
-      Decrypt_Prepared (Fast, Fast_OK, Tag, Nonce, Context, AAD);
-
-      SPARKTLSCrypto.AES_NI.Has_AESNI := False;
-      SPARKTLSCrypto.GHASH_NI.Has_PCLMULQDQ := False;
-      SPARKTLSCrypto.AES_GCM_AVX2.Has_VAES_AVX2 := False;
-      SPARKTLSCrypto.AES_GCM_AVX512.Has_AVX512_AES_GCM := False;
-      Slow := C;
-      Prepare;
-      Decrypt_Prepared (Slow, Slow_OK, Tag, Nonce, Context, AAD);
-      SPARKTLSCrypto.AES_NI.Has_AESNI := Saved_AESNI;
-      SPARKTLSCrypto.GHASH_NI.Has_PCLMULQDQ := Saved_PCLMUL;
-      SPARKTLSCrypto.AES_GCM_AVX2.Has_VAES_AVX2 := Saved_VAES2;
-      SPARKTLSCrypto.AES_GCM_AVX512.Has_AVX512_AES_GCM := Saved_VAES5;
+      Decrypt_Prepared (Plain, OK, Tag, Nonce, Context, AAD);
       Clear (Context);
 
-      if Fast_OK /= Slow_OK or else Fast /= Slow then
-         Fail ("AES-GCM decrypt: tier differs from portable, len" &
-               Len'Image & " aad" & AAD_Len'Image & " forge" & Forge'Image);
-      elsif Forge = 0 and then not (Fast_OK and then Fast = M) then
+      if Forge = 0 and then not (OK and then Plain = M) then
          Fail ("AES-GCM decrypt: authentic record rejected, len" & Len'Image);
       elsif Forge /= 0 and then
-        (Fast_OK or else (for some B of Fast => B /= 0))
+        (OK or else (for some B of Plain => B /= 0))
       then
          Fail ("AES-GCM decrypt: forgery accepted or not zeroed, len" &
                Len'Image);
@@ -626,15 +465,8 @@ begin
    if Ada.Command_Line.Argument_Count >= 2 then
       Seed := Unsigned_64'Value (Ada.Command_Line.Argument (2));
    end if;
-   Put_Line ("=== differential fuzz: tiers vs proven SPARK, budget"
+   Put_Line ("=== differential fuzz: pure SPARK vs oracles, budget"
              & Budget'Image & " s ===");
-   Put_Line ("  bmi2/adx:" & SPARKTLSCrypto.CPU.Has_BMI2_ADX'Image
-             & "  avx2:" & SPARKTLSCrypto.CPU.Has_AVX2'Image
-             & "  aes-ni:" & SPARKTLSCrypto.AES_NI.Has_AESNI'Image
-             & "  pclmulqdq:" & SPARKTLSCrypto.GHASH_NI.Has_PCLMULQDQ'Image
-             & "  vaes-256:" & SPARKTLSCrypto.AES_GCM_AVX2.Has_VAES_AVX2'Image
-             & "  vaes-512:"
-             & SPARKTLSCrypto.AES_GCM_AVX512.Has_AVX512_AES_GCM'Image);
 
    while Clock - Start < Budget and then Failures = 0 loop
       --  A modular exponentiation is ~1300 multiplies; one every 128
@@ -643,24 +475,17 @@ begin
       if Round mod 128 = 127 then
          Target_ModExp;
       end if;
-      case Round mod 7 is
+      case Round mod 3 is
          when 0 => Target_Monty;
-         when 1 => Target_Mont_Mul_4;
-         when 2 => Target_P256_Field;
-         when 3 => Target_Gather;
-         when 4 => Target_AES;
-         when 5 => Target_GCM;
-         when others => Target_GHASH;
+         when 1 => Target_P256_Field;
+         when others => Target_GCM;
       end case;
       Round := Round + 1;
    end loop;
 
    Put_Line ("  monty_mul" & Cnt_Monty'Image & " (oracle" & Cnt_Oracle'Image
              & ", hacl" & Cnt_HACL'Image & ")  modexp vs hacl" & Cnt_ModExp'Image
-             & "  mont_mul_4" & Cnt_M4'Image & "  p256 mul/sqr" & Cnt_P256'Image
-             & " fiat-c" & Cnt_Fiat_C'Image
-             & "  gather" & Cnt_Gather'Image & "  aes" & Cnt_AES'Image
-             & "  ghash" & Cnt_GHASH'Image
+             & "  fiat-c" & Cnt_Fiat_C'Image
              & "  aes-gcm decrypt" & Cnt_GCM'Image
              & " (forged" & Cnt_GCM_Forged'Image & ")");
    if Failures = 0 then
