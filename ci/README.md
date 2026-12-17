@@ -31,7 +31,7 @@ nix develop --command bash ci/timing.sh ctgrind
 nix develop --command bash ci/timing.sh dudect
 ```
 
-`ctgrind` runs in the default hosted CI lane on x86_64 Linux (both native and
+`ctgrind` runs in the default hosted CI lane on `x86_64` and `aarch64` Linux (both native and
 emulated `U128` modes). Any ctgrind finding, harness canary failure, or Valgrind
 crash fails the job.
 

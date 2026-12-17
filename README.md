@@ -2,19 +2,35 @@
 
 SPARKTLSCrypto provides pure-Ada/SPARK cryptographic primitives used by SPARKTLS.
 
+This repository is a standalone pure-Ada/SPARK derivative of Jon Andrew's
+original [docandrew/SPARKTLSCrypto](https://github.com/docandrew/SPARKTLSCrypto),
+with all x86 inline assembly tiers, CPUID probing, and architecture-specific
+compiler flags removed.
+
 This crate is under active development and should be treated as alpha-quality
 software until the surrounding SPARKTLS stack reaches its verification and
 release goals.
 
+## Upstream / Origin
+
+- Original project: <https://github.com/docandrew/SPARKTLSCrypto> (by Jon Andrew, BSD 3-Clause)
+- If you need x86-64 hardware-accelerated tiers (`AES-NI`, `VAES`/`AVX2`, `AVX-512`, `BMI2`/`ADX`, `SHA-NI`), use the original upstream repository.
+- This repository focuses on a smaller, portable, pure-Ada/SPARK codebase without inline assembly.
+
 ## Platform Support
 
-This branch is pure Ada/SPARK with no inline assembly, CPUID feature probing,
+This repository is pure Ada/SPARK with no inline assembly, CPUID feature probing,
 or architecture-specific compiler flags. It targets 64-bit platforms
 (`x86_64`, `aarch64`, `riscv64`) out of the box and 32-bit targets with
 `SPARKTLSCRYPTO_U128=emulated`.
 
-The optional timing tests under `tests/timing` are `x86_64`-specific: ctgrind
-and dudect harnesses use Valgrind and `rdtsc`.
+Default builds (`optimize`, `native`, `debug`) enable `-fstrub=all` and
+`-fzero-call-used-regs=used` for compiler-enforced stack and register scrubbing
+(`ctgrind` builds use `-fstrub=disable` for Valgrind compatibility).
+
+The optional timing tests under `tests/timing` support `ctgrind` on `x86_64`
+and `aarch64` Linux (Valgrind memcheck); `dudect` harnesses are `x86_64`-only
+(`rdtsc`).
 
 ## 128-bit Arithmetic (`SPARKTLSCRYPTO_U128`)
 
