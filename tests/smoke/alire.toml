@@ -1,10 +1,10 @@
 name = "sparktlscrypto_smoke"
 version = "0.0.0"
-description = "Smoke and known-answer tests for SPARKTLSCrypto"
+description = "Smoke and known-answer tests for SPARKTLSCrypto-Lite"
 project-files = ["smoke.gpr"]
 
 [[depends-on]]
-sparktlscrypto = "*"
+sparktlscrypto_lite = "*"
 
 [[pins]]
-sparktlscrypto = { path = "../.." }
+sparktlscrypto_lite = { path = "../.." }

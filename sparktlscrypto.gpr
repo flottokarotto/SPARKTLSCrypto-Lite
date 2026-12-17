@@ -1,8 +1,8 @@
-with "config/sparktlscrypto_config.gpr";
+with "config/sparktlscrypto_lite_config.gpr";
 project SPARKTLSCrypto is
 
    for Library_Name use "sparktlscrypto";
-   for Library_Version use Project'Library_Name & ".so." & SPARKTLSCrypto_Config.Crate_Version;
+   for Library_Version use Project'Library_Name & ".so." & Sparktlscrypto_Lite_Config.Crate_Version;
 
    type U128_Kind is ("native", "emulated");
    U128_Mode : U128_Kind := External ("SPARKTLSCRYPTO_U128", "native");

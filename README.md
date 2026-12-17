@@ -1,6 +1,6 @@
-# SPARKTLSCrypto
+# SPARKTLSCrypto-Lite
 
-SPARKTLSCrypto provides pure-Ada/SPARK cryptographic primitives used by SPARKTLS.
+SPARKTLSCrypto-Lite provides pure-Ada/SPARK cryptographic primitives used by SPARKTLS.
 
 This repository is a standalone pure-Ada/SPARK derivative of Jon Andrew's
 original [docandrew/SPARKTLSCrypto](https://github.com/docandrew/SPARKTLSCrypto),
@@ -16,6 +16,7 @@ release goals.
 - Original project: <https://github.com/docandrew/SPARKTLSCrypto> (by Jon Andrew, BSD 3-Clause)
 - If you need x86-64 hardware-accelerated tiers (`AES-NI`, `VAES`/`AVX2`, `AVX-512`, `BMI2`/`ADX`, `SHA-NI`), use the original upstream repository.
 - This repository focuses on a smaller, portable, pure-Ada/SPARK codebase without inline assembly.
+- Drop-in compatibility: the Alire crate is named `sparktlscrypto_lite`, while `sparktlscrypto.gpr` and the `SPARKTLSCrypto.*` Ada package hierarchy remain unchanged for drop-in compatibility with `SPARKTLS`.
 
 ## Platform Support
 

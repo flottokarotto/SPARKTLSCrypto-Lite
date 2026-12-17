@@ -1,4 +1,4 @@
-# SPARKTLSCrypto CI
+# SPARKTLSCrypto-Lite CI
 
 `ci/check.sh` is the local wrapper for the reproducible hosted-CI lane. Hosted
 CI runs the same wrapper inside the Nix environment:

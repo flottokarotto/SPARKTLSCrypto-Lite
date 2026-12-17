@@ -1,5 +1,5 @@
 {
-  description = "Reproducible SPARKTLSCrypto build environment";
+  description = "Reproducible SPARKTLSCrypto-Lite build environment";
 
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
@@ -62,7 +62,7 @@
               export C_INCLUDE_PATH="${pkgs.openssl.dev}/include:$C_INCLUDE_PATH"
               export SPARKTLSCRYPTO_OPENSSL_LIB="${pkgs.openssl.out}/lib"
               export HACL_STAR_SRC="${hacl-star}"
-              echo "SPARKTLSCrypto dev shell: use ci/check.sh for the reproducible CI lane."
+              echo "SPARKTLSCrypto-Lite dev shell: use ci/check.sh for the reproducible CI lane."
             '';
           };
         }
