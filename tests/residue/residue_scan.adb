@@ -48,7 +48,7 @@ with SPARKNaCl.Hashing.SHA384;
 
 procedure Residue_Scan is
    Scan_Bytes : constant := 262_144;   --  256 KB below the harness
-   Skip       : constant := 512;       --  the scan's own frame
+   Skip       : constant := 3584;      --  Run's & Scan's own -O0 frames (below Deep's 4 KB spacer)
    Window     : constant := 8;         --  one 64-bit limb: catches lone spills
    Paint_Byte : constant Byte := 16#A5#;
    Total_Hits : Natural := 0;   --  primitives only, the control excluded
@@ -79,10 +79,10 @@ procedure Residue_Scan is
    end Rand;
 
    procedure Paint is
-      Buf : Byte_Seq (0 .. Scan_Bytes - 1) := (others => Paint_Byte);
+      Buf : Byte_Seq (0 .. Scan_Bytes + Skip - 1) := (others => Paint_Byte);
       pragma Volatile (Buf);
    begin
-      Sink := Sink xor Buf (Scan_Bytes - 1);
+      Sink := Sink xor Buf (Buf'Last);
    end Paint;
 
    --  Read the region below Marker and search it in place.
